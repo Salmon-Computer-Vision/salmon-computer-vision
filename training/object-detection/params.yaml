@@ -89,3 +89,19 @@ count_eval:
   vote_method: all
   drop_bounding_boxes: false
   bound_line_ratio: 0.5
+
+error_analysis:
+  match_iou: 0.5
+  background_iou: 0.1
+  episode_gap: 10
+error_gallery:
+  samples_per_species: 25
+  max_per_video: 5
+  seed: 42
+  columns: 5
+  crop_padding: 0.3
+  top_total_videos: 3
+  top_group_videos: 3
+  max_events_per_video: 12
+  video_max_width: 1280
+  trail_frames: 30

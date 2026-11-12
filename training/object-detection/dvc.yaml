@@ -694,6 +694,97 @@ stages:
       - data/03_processed/tracking_eval/${item}_count_events.csv
       - data/03_processed/tracking_eval/${item}_count_coverage.csv
       - data/03_processed/tracking_eval/${item}_count_per_site.csv
+  analyze_tracking_errors:
+    foreach:
+    - val
+    - test
+    do:
+      cmd: >-
+        uv run --extra ${runtime.cuda} scripts/analyze_tracking_errors.py
+        --gt-csv data/03_processed/tracking_eval/${item}_gt.csv
+        --sequences-csv data/03_processed/tracking_eval/${item}_sequences.csv
+        --inference-status-csv data/03_processed/tracking_eval/${item}_inference_status.csv
+        --predictions-parquet data/03_processed/tracking_eval/${item}_predictions.parquet
+        --data-yaml config/salmon_yolo.yaml
+        --split ${item}
+        --annotation-scope ${tracking_eval.metric_annotation_scope}
+        --coverage-csv data/03_processed/tracking_eval/${item}_annotation_coverage.csv
+        --count-events data/03_processed/tracking_eval/${item}_count_events.csv
+        --count-summary data/03_processed/tracking_eval/${item}_count_metrics.json
+        --match-iou ${error_analysis.match_iou}
+        --background-iou ${error_analysis.background_iou}
+        --episode-gap ${error_analysis.episode_gap}
+        --output-dir data/03_processed/tracking_eval/${item}_error_analysis
+      deps:
+      - scripts/analyze_tracking_errors.py
+      - src/object_detection/tracking_eval/error_analysis.py
+      - src/object_detection/tracking_eval/eval_common.py
+      - src/object_detection/tracking_eval/count_metrics.py
+      - src/object_detection/tracking_eval/mot_format.py
+      - config/salmon_yolo.yaml
+      - data/03_processed/tracking_eval/${item}_gt.csv
+      - data/03_processed/tracking_eval/${item}_sequences.csv
+      - data/03_processed/tracking_eval/${item}_inference_status.csv
+      - data/03_processed/tracking_eval/${item}_predictions.parquet
+      - data/03_processed/tracking_eval/${item}_annotation_coverage.csv
+      - data/03_processed/tracking_eval/${item}_count_events.csv
+      - data/03_processed/tracking_eval/${item}_count_metrics.json
+      params:
+      - runtime.cuda
+      - tracking_eval.metric_annotation_scope
+      - error_analysis
+      outs:
+      - data/03_processed/tracking_eval/${item}_error_analysis
+  render_tracking_error_gallery:
+    foreach:
+    - val
+    - test
+    do:
+      cmd: >-
+        uv run --extra ${runtime.cuda} scripts/render_tracking_error_gallery.py
+        --gt-csv data/03_processed/tracking_eval/${item}_gt.csv
+        --sequences-csv data/03_processed/tracking_eval/${item}_sequences.csv
+        --inference-status-csv data/03_processed/tracking_eval/${item}_inference_status.csv
+        --predictions-parquet data/03_processed/tracking_eval/${item}_predictions.parquet
+        --data-yaml config/salmon_yolo.yaml
+        --split ${item}
+        --annotation-scope ${tracking_eval.metric_annotation_scope}
+        --coverage-csv data/03_processed/tracking_eval/${item}_annotation_coverage.csv
+        --analysis-dir data/03_processed/tracking_eval/${item}_error_analysis
+        --samples-per-species ${error_gallery.samples_per_species}
+        --max-per-video ${error_gallery.max_per_video}
+        --seed ${error_gallery.seed}
+        --columns ${error_gallery.columns}
+        --crop-padding ${error_gallery.crop_padding}
+        --top-total-videos ${error_gallery.top_total_videos}
+        --top-group-videos ${error_gallery.top_group_videos}
+        --max-events-per-video ${error_gallery.max_events_per_video}
+        --video-max-width ${error_gallery.video_max_width}
+        --trail-frames ${error_gallery.trail_frames}
+        --output-dir data/03_processed/tracking_eval/${item}_error_gallery
+      deps:
+      - scripts/render_tracking_error_gallery.py
+      - src/object_detection/tracking_eval/error_gallery.py
+      - src/object_detection/tracking_eval/error_analysis.py
+      - src/object_detection/tracking_eval/eval_common.py
+      - src/object_detection/tracking_eval/count_metrics.py
+      - src/object_detection/tracking_eval/mot_format.py
+      - config/salmon_yolo.yaml
+      - data/03_processed/tracking_eval/${item}_gt.csv
+      - data/03_processed/tracking_eval/${item}_sequences.csv
+      - data/03_processed/tracking_eval/${item}_inference_status.csv
+      - data/03_processed/tracking_eval/${item}_predictions.parquet
+      - data/03_processed/tracking_eval/${item}_annotation_coverage.csv
+      - data/03_processed/tracking_eval/${item}_error_analysis
+      - data/03_processed/tracking_eval/${item}_video_download_status.csv
+      - ${config.dataset}/salmon_dataset/tracking_eval/videos/${item}
+      params:
+      - runtime.cuda
+      - tracking_eval.metric_annotation_scope
+      - error_gallery
+      - config.dataset
+      outs:
+      - data/03_processed/tracking_eval/${item}_error_gallery
   make_site_eval_workdir:
     cmd: >-
       scripts/make_site_eval_workdir.py
