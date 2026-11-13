@@ -259,3 +259,117 @@ def test_storyboard_caps_independent_per_source(tmp_path):
     assert fish['pred_storyboards_shown']==1 and fish['pred_storyboards_total']==3
     assert Counter(e['source'] for e in result['storyboards'] if e['video_stem']=='fish')=={'gt':1,'pred':1}
     assert 'Showing 1 of 3 events.' in (gallery/'index.html').read_text()
+
+
+def test_gt_return_detection_and_endpoints():
+    from object_detection.tracking_eval.error_gallery import gt_return_candidates
+    names={0:'Coho'}
+    rows=[row(x=x,f=i) for i,x in enumerate([10,20,50,60,50,20,10])]
+    result=gt_return_candidates(rows,100,100,CountSettings(),names)
+    assert len(result)==1
+    c=result[0]
+    assert c['direction']=='r_then_l' and c['crossing_count']==2
+    assert c['net_contribution']==0 and c['counted'] is False
+    assert c['frames']==[0,1,2,4,5,6]
+    assert count_track_events(rows,frame_width=100,frame_height=100,settings=CountSettings(),ground_truth=True)==[]
+    reverse=[row(x=x,f=i) for i,x in enumerate([70,50,10,50,70])]
+    assert gt_return_candidates(reverse,100,100,CountSettings(),names)[0]['direction']=='l_then_r'
+
+
+def test_gt_return_excludes_touches_gaps_and_counted_segments():
+    from object_detection.tracking_eval.error_gallery import gt_return_candidates
+    def candidates(xs,frames=None,settings=CountSettings()):
+        rows=[row(x=x,f=i if frames is None else frames[i]) for i,x in enumerate(xs)]
+        return gt_return_candidates(rows,100,100,settings,{0:'Coho'})
+    assert not candidates([10,40,10])  # center only touches line
+    assert not candidates([10,60,10],frames=[0,20,40])  # expired segments
+    assert not candidates([10,60,10,60])  # ends on opposite side; actual count event
+    assert not candidates([10,60,10],settings=CountSettings(drop_bounding_boxes=True,bound_line_ratio=.1))
+    # Equality at a segment endpoint is deliberately excluded from strict-side returns.
+    assert not candidates([40,60,10,40])
+    # The exact gap boundary is retained: ten missed frames do not finalize a segment.
+    assert candidates([10,60,10],frames=[0,11,22])
+
+
+def test_gt_return_uses_rotated_center_and_keeps_all_crossings():
+    from object_detection.tracking_eval.error_gallery import gt_return_candidates
+    # Rotated center x=x-5; unrotated center x=x+10 would stay on the right throughout.
+    rows=[row(x=x,f=i) for i,x in enumerate([45,65,45,65,45])]
+    for r in rows:r['rotation_deg']=90
+    c=gt_return_candidates(rows,100,100,CountSettings(),{0:'Coho'})[0]
+    assert c['crossing_count']==4 and len(c['crossings'])==4
+    assert c['crossings_shown']==2 and len(c['frames'])<=6
+
+
+def test_net_summary_cancels_only_within_video_species():
+    from object_detection.tracking_eval.error_gallery import net_error_summary
+    events=[dict(video_stem='a',class_name='Coho',source='gt',direction='r'),
+            dict(video_stem='a',class_name='Coho',source='gt',direction='l'),
+            dict(video_stem='a',class_name='Coho',source='pred',direction='r'),
+            dict(video_stem='a',class_name='Coho',source='pred',direction='l')]
+    m=net_error_summary(directional_counts(events),2)
+    assert m['absolute_net_error_sum_species']==0 and m['nMAE_net_species_gt_total_normalized']==0
+    events += [dict(video_stem='b',class_name='Coho',source='pred',direction='r'),
+               dict(video_stem='b',class_name='Sockeye',source='pred',direction='l')]
+    m=net_error_summary(directional_counts(events),2)
+    assert m['absolute_net_error_sum_species']==2
+    assert m['MAE_net_species_sum_per_video']==1 and m['nMAE_net_species_gt_total_normalized']==1
+    assert net_error_summary([],2)['nMAE_net_species_gt_total_normalized'] is None
+
+
+def synthetic_return_dataset(root):
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    import cv2
+    common=synthetic_dataset(root)
+    with (root/'seq.csv').open() as f:seqs=list(csv.DictReader(f))
+    for r in seqs:
+        if r['video_stem']=='negative':r.update(n_gt_rows=12,status='ok')
+    write_csv(root/'seq.csv',seqs,list(seqs[0]))
+    with (root/'gt.csv').open() as f:gt=list(csv.DictReader(f))
+    xs=[240,280,320,360,420,500,550,500,420,360,300,240]
+    for i,x in enumerate(xs):
+        gt.append(dict(row(tid=1,x=x,y=350,w=80,h=40,f=i),split='val',video_stem='negative'))
+    write_csv(root/'gt.csv',gt,list(gt[0]))
+    path=root/'pred.parquet'
+    table=pq.read_table(path)
+    pq.write_table(pa.Table.from_pylist([r for r in table.to_pylist() if r['video_stem']!='negative'],schema=table.schema),path)
+    with (root/'status.csv').open() as f:status=list(csv.DictReader(f))
+    for r in status:
+        if r['video_stem']=='negative':r['predictions_written']=0
+    write_csv(root/'status.csv',status,list(status[0]))
+    with (root/'events.csv').open() as f:events=list(csv.DictReader(f))
+    events=[e for e in events if e['video_stem']!='negative']
+    write_csv(root/'events.csv',events,list(events[0]))
+    counts=json.loads((root/'counts.json').read_text());counts['pred_events']=3
+    (root/'counts.json').write_text(json.dumps(counts))
+    writer=cv2.VideoWriter(str(root/'negative.mp4'),cv2.VideoWriter_fourcc(*'mp4v'),10,(960,540))
+    assert writer.isOpened()
+    for x in xs:
+        frame=np.full((540,960,3),45,np.uint8)
+        cv2.rectangle(frame,(x,350),(x+80,390),(130,190,160),-1)
+        cv2.putText(frame,'SYNTHETIC RETURN TRACK',(20,510),cv2.FONT_HERSHEY_SIMPLEX,1,(230,230,230),2)
+        writer.write(frame)
+    writer.release()
+    return common
+
+
+def test_return_only_video_is_rendered_without_adding_counts(tmp_path):
+    common=synthetic_return_dataset(tmp_path)
+    analysis=tmp_path/'analysis';gallery=tmp_path/'gallery'
+    analyze_main(common+['--count-events',str(tmp_path/'events.csv'),'--count-summary',str(tmp_path/'counts.json'),'--output-dir',str(analysis)])
+    before=(analysis/'count_events.csv').read_bytes()
+    render_main(common+['--analysis-dir',str(analysis),'--output-dir',str(gallery)])
+    result=json.loads((gallery/'gallery.json').read_text())
+    v=next(v for v in result['selected_videos'] if v['video_stem']=='negative')
+    assert v['reasons']==['gt_cross_and_return']
+    assert v['gt_count']=='0' and v['pred_count']=='0'
+    assert v['gt_return_total']==1 and v['gt_storyboards_total']==0
+    c=next(e for e in result['storyboards'] if e['kind']=='gt_return')
+    assert c['frames']==[0,4,5,7,8,11]
+    assert (gallery/c['image_path']).is_file()
+    assert len(json.loads((gallery/'gt_return_candidates.json').read_text())['candidates'])==1
+    assert (analysis/'count_events.csv').read_bytes()==before
+    page=(gallery/'index.html').read_text()
+    assert 'GT RETURN ID 1' in page and 'not counted' in page
+    assert (gallery/'net_count_metrics.json').is_file()
