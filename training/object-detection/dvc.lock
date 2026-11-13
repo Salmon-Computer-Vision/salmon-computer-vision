@@ -5042,3 +5042,179 @@ stages:
       hash: md5
       md5: a96e00e4cb851c5a0acb13122f3cabc1
       size: 1568
+  analyze_tracking_errors@test:
+    cmd: uv run --extra cu124 scripts/analyze_tracking_errors.py --gt-csv 
+      data/03_processed/tracking_eval/test_gt.csv --sequences-csv 
+      data/03_processed/tracking_eval/test_sequences.csv --inference-status-csv 
+      data/03_processed/tracking_eval/test_inference_status.csv 
+      --predictions-parquet 
+      data/03_processed/tracking_eval/test_predictions.parquet --data-yaml 
+      config/salmon_yolo.yaml --split test --annotation-scope verified 
+      --coverage-csv 
+      data/03_processed/tracking_eval/test_annotation_coverage.csv 
+      --count-events data/03_processed/tracking_eval/test_count_events.csv 
+      --count-summary data/03_processed/tracking_eval/test_count_metrics.json 
+      --match-iou 0.5 --background-iou 0.1 --episode-gap 10 --output-dir 
+      data/03_processed/tracking_eval/test_error_analysis
+    deps:
+    - path: config/salmon_yolo.yaml
+      hash: md5
+      md5: f453f5dc54f1743eaedcc3ab117d269e
+      size: 547
+    - path: data/03_processed/tracking_eval/test_annotation_coverage.csv
+      hash: md5
+      md5: 22541bd00baae14c21309044fbe9fc4a
+      size: 15684
+    - path: data/03_processed/tracking_eval/test_count_events.csv
+      hash: md5
+      md5: 719cae445942b7f0c8d0a8c70eaa8f1b
+      size: 25845
+    - path: data/03_processed/tracking_eval/test_count_metrics.json
+      hash: md5
+      md5: 30980f06fef49e19a42e92bde7813946
+      size: 625
+    - path: data/03_processed/tracking_eval/test_gt.csv
+      hash: md5
+      md5: 4e865ce5d15e8d219cd8266d1e9a8d78
+      size: 13510949
+    - path: data/03_processed/tracking_eval/test_inference_status.csv
+      hash: md5
+      md5: eb57351d6feffc2ba69edb0470a31544
+      size: 40769
+    - path: data/03_processed/tracking_eval/test_predictions.parquet
+      hash: md5
+      md5: 12e4f7f4d9037b26ad98fc77212f6f57
+      size: 1496084
+    - path: data/03_processed/tracking_eval/test_sequences.csv
+      hash: md5
+      md5: 6133fbd1dec8c80ade889162b091fde7
+      size: 60598
+    - path: scripts/analyze_tracking_errors.py
+      hash: md5
+      md5: ca2c65f3e294bd212ff6e6d15203482d
+      size: 301
+    - path: src/object_detection/tracking_eval/count_metrics.py
+      hash: md5
+      md5: e8d535c997d7291ef812a04f321c0652
+      size: 18671
+    - path: src/object_detection/tracking_eval/error_analysis.py
+      hash: md5
+      md5: 5d05ca9d8a4d798ae666f92efec29cfb
+      size: 13134
+    - path: src/object_detection/tracking_eval/eval_common.py
+      hash: md5
+      md5: e363eb111a2d0805944861b4b395bb5d
+      size: 9140
+    - path: src/object_detection/tracking_eval/mot_format.py
+      hash: md5
+      md5: 54c20c7eb2085832ea76c6bc575ef6be
+      size: 23051
+    params:
+      params.yaml:
+        error_analysis:
+          match_iou: 0.5
+          background_iou: 0.1
+          episode_gap: 10
+        runtime.cuda: cu124
+        tracking_eval.metric_annotation_scope: verified
+    outs:
+    - path: data/03_processed/tracking_eval/test_error_analysis
+      hash: md5
+      md5: 8ec0a951fddb65cdfb5ecdca1527244b.dir
+      size: 2938573
+      nfiles: 7
+  render_tracking_error_gallery@test:
+    cmd: uv run --extra cu124 scripts/render_tracking_error_gallery.py --gt-csv 
+      data/03_processed/tracking_eval/test_gt.csv --sequences-csv 
+      data/03_processed/tracking_eval/test_sequences.csv --inference-status-csv 
+      data/03_processed/tracking_eval/test_inference_status.csv 
+      --predictions-parquet 
+      data/03_processed/tracking_eval/test_predictions.parquet --data-yaml 
+      config/salmon_yolo.yaml --split test --annotation-scope verified 
+      --coverage-csv 
+      data/03_processed/tracking_eval/test_annotation_coverage.csv 
+      --analysis-dir data/03_processed/tracking_eval/test_error_analysis 
+      --samples-per-species 25 --max-per-video 5 --seed 42 --columns 5 
+      --crop-padding 0.3 --top-total-videos 3 --top-group-videos 3 
+      --max-events-per-video 12 --video-max-width 1280 --trail-frames 30 
+      --output-dir data/03_processed/tracking_eval/test_error_gallery
+    deps:
+    - path: config/salmon_yolo.yaml
+      hash: md5
+      md5: f453f5dc54f1743eaedcc3ab117d269e
+      size: 547
+    - path: data/03_processed/tracking_eval/test_annotation_coverage.csv
+      hash: md5
+      md5: 22541bd00baae14c21309044fbe9fc4a
+      size: 15684
+    - path: data/03_processed/tracking_eval/test_error_analysis
+      hash: md5
+      md5: 8ec0a951fddb65cdfb5ecdca1527244b.dir
+      size: 2938573
+      nfiles: 7
+    - path: data/03_processed/tracking_eval/test_gt.csv
+      hash: md5
+      md5: 4e865ce5d15e8d219cd8266d1e9a8d78
+      size: 13510949
+    - path: data/03_processed/tracking_eval/test_inference_status.csv
+      hash: md5
+      md5: eb57351d6feffc2ba69edb0470a31544
+      size: 40769
+    - path: data/03_processed/tracking_eval/test_predictions.parquet
+      hash: md5
+      md5: 12e4f7f4d9037b26ad98fc77212f6f57
+      size: 1496084
+    - path: data/03_processed/tracking_eval/test_sequences.csv
+      hash: md5
+      md5: 6133fbd1dec8c80ade889162b091fde7
+      size: 60598
+    - path: data/03_processed/tracking_eval/test_video_download_status.csv
+      hash: md5
+      md5: ec0467553cf9e98a468ff2c44e9fcb75
+      size: 56385
+    - path: scripts/render_tracking_error_gallery.py
+      hash: md5
+      md5: 1d1a581d6bec88b4c6550e6eeb35f1b3
+      size: 300
+    - path: src/object_detection/tracking_eval/count_metrics.py
+      hash: md5
+      md5: e8d535c997d7291ef812a04f321c0652
+      size: 18671
+    - path: src/object_detection/tracking_eval/error_analysis.py
+      hash: md5
+      md5: 5d05ca9d8a4d798ae666f92efec29cfb
+      size: 13134
+    - path: src/object_detection/tracking_eval/error_gallery.py
+      hash: md5
+      md5: 4f5043015271f6399258339f1b5b445c
+      size: 31157
+    - path: src/object_detection/tracking_eval/eval_common.py
+      hash: md5
+      md5: e363eb111a2d0805944861b4b395bb5d
+      size: 9140
+    - path: src/object_detection/tracking_eval/mot_format.py
+      hash: md5
+      md5: 54c20c7eb2085832ea76c6bc575ef6be
+      size: 23051
+    params:
+      params.yaml:
+        config.dataset: data/04_dataset
+        error_gallery:
+          samples_per_species: 25
+          max_per_video: 5
+          seed: 42
+          columns: 5
+          crop_padding: 0.3
+          top_total_videos: 3
+          top_group_videos: 3
+          max_events_per_video: 12
+          video_max_width: 1280
+          trail_frames: 30
+        runtime.cuda: cu124
+        tracking_eval.metric_annotation_scope: verified
+    outs:
+    - path: data/03_processed/tracking_eval/test_error_gallery
+      hash: md5
+      md5: 94e29103afa20526ec3e470fd8e090d3.dir
+      size: 51281386
+      nfiles: 503

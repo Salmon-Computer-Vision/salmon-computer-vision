@@ -40,3 +40,5 @@
 /test_tracking_per_species.csv
 /val_count_per_species.csv
 /test_count_per_species.csv
+/test_error_analysis
+/test_error_gallery

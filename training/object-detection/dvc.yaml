@@ -777,7 +777,6 @@ stages:
       - data/03_processed/tracking_eval/${item}_annotation_coverage.csv
       - data/03_processed/tracking_eval/${item}_error_analysis
       - data/03_processed/tracking_eval/${item}_video_download_status.csv
-      - ${config.dataset}/salmon_dataset/tracking_eval/videos/${item}
       params:
       - runtime.cuda
       - tracking_eval.metric_annotation_scope
