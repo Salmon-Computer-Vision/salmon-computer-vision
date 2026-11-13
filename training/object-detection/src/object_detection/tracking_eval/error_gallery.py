@@ -249,18 +249,30 @@ def render(args, out):
     storyboards = []
     for stem in videos:
         seq = selected[stem]
-        # These are counted-event candidates from overcounted videos, not individually proven FP events.
-        eligible = [e for e in by_video_events[stem] if e["source"] == "pred"]
-        gt_groups = Counter((e["class_id"], e["direction"]) for e in by_video_events[stem] if e["source"] == "gt")
-        pr_groups = Counter((e["class_id"], e["direction"]) for e in eligible)
-        eligible.sort(key=lambda e: (-(pr_groups[e["class_id"], e["direction"]]-gt_groups[e["class_id"], e["direction"]]), int(e["start_frame"]), int(e["track_id"])))
-        for e in eligible[:args.max_events_per_video]:
-            frames = event_frames(e, preds.get(stem, []), int(seq["width"]), int(seq["height"]), settings)
-            key = f"event_{len(storyboards):04d}"
-            item = dict(e, key=key, frames=frames)
-            storyboards.append(item)
-            for f in frames:
-                snapshot_requests[stem][f].append(key)
+        for source in ("gt", "pred"):
+            # Separate source limits: prediction volume must never crowd out GT.
+            eligible = [e for e in by_video_events[stem] if e["source"] == source]
+            gt_groups = Counter((e["class_id"], e["direction"]) for e in by_video_events[stem] if e["source"] == "gt")
+            pr_groups = Counter((e["class_id"], e["direction"]) for e in by_video_events[stem] if e["source"] == "pred")
+            def event_order(e):
+                return int(e["start_frame"]), int(e["end_frame"]), int(e["track_id"]), int(e["segment"])
+            # Preserve prediction prioritization, then present each chosen source chronologically.
+            eligible.sort(key=lambda e: ((-(pr_groups[e["class_id"], e["direction"]]-gt_groups[e["class_id"], e["direction"]]))
+                                        if source == "pred" else 0, *event_order(e)))
+            chosen = sorted(eligible[:args.max_events_per_video], key=event_order)
+            videos[stem][source+"_storyboards_total"] = len(eligible)
+            videos[stem][source+"_storyboards_shown"] = len(chosen)
+            source_rows = ground.get(stem, []) if source == "gt" else preds.get(stem, [])
+            for e in chosen:
+                frames = event_frames(e, source_rows, int(seq["width"]), int(seq["height"]),
+                                      settings, ground_truth=source == "gt")
+                if not frames:
+                    raise ValueError(f"No eligible frames for {source} count event: {stem} ID {e['track_id']}")
+                key = f"{source}_event_{len(storyboards):04d}"
+                item = dict(e, key=key, frames=frames)
+                storyboards.append(item)
+                for f in frames:
+                    snapshot_requests[stem][f].append(key)
     wanted_samples = defaultdict(lambda: defaultdict(list))
     for i, r in enumerate(samples):
         r["image_path"] = f"crops/sample_{i:05d}.jpg"
@@ -339,7 +351,7 @@ def render(args, out):
                     text(d, (8, 5), f"{stem} | frame {f} | {f/fps:.2f}s", size=16)
                     if stem in videos:
                         r = videos[stem]
-                        text(d, (8, 27), f"FINAL counts GT {r['gt_count']} / PRED {r['pred_count']} | net {int(r['signed_error']):+d} | group excess {r['group_excess']}")
+                        text(d, (8, 27), f"FINAL counts GT {r['gt_count']} / PRED {r['pred_count']} | total error {int(r['signed_error']):+d} | group excess {r['group_excess']}")
                     text(d, (8, 49), f"Events ended by frame: GT {completed['gt']} / PRED {completed['pred']} (offline segment endpoints)", size=14)
                     text(d, (8, 69), "GT green | PRED blue=matched red=background orange=duplicate yellow=localization purple=species", size=13)
                     text(d, (8, 89), "Diagnostic candidates; counted segment labels use final whole-segment votes. No event-level FP matching.", size=13)
@@ -365,9 +377,10 @@ def render(args, out):
                         target = next(e for e in storyboards if e["key"] == key)
                         snapshot = display.copy()
                         draw = ImageDraw.Draw(snapshot)
-                        for r in pf[f]:
+                        target_is_gt = target["source"] == "gt"
+                        for r in (gf[f] if target_is_gt else pf[f]):
                             if int(r["track_id"]) == int(target["track_id"]):
-                                x1, y1, x2, y2 = bbox(r, w, h)
+                                x1, y1, x2, y2 = bbox(r, w, h, ground_truth=target_is_gt)
                                 draw.rectangle((x1, y1+116, x2, y2+116), outline="white", width=6)
                         snapshot.save(out/f"event_frames/{key}_{f}.jpg")
                 if writer is None and f >= latest_request:
@@ -402,47 +415,94 @@ def render(args, out):
             with Image.open(out/f"event_frames/{e['key']}_{f}.jpg") as im:
                 tiles.append(im.copy())
         e["image_path"] = f"events/{e['key']}.jpg"
-        grid(tiles, [f"frame {f}\nPRED {e['track_id']} / segment {e['segment']}\n{e['class_name']} direction {e['direction']}" for f in e["frames"]],
+        grid(tiles, [f"frame {f}\n{e['source'].upper()} {e['track_id']} / segment {e['segment']}\n{e['class_name']} direction {e['direction']}" for f in e["frames"]],
              out/e["image_path"], max(1,len(tiles)), (640,490))
     if samples:
         write_csv(out/"sample_manifest.csv", samples, list(samples[0]))
     else:
         write_csv(out/"sample_manifest.csv", [], ["video_stem", "frame_idx", "sampling_mode", "image_path"])
     write_csv(out/"render_status.csv", render_status, ["video_stem", "frames_decoded", "video_path"])
+    directions = directional_counts(events)
+    write_csv(out/"directional_counts.csv", directions,
+              ["video_stem", "class_name", "gt_left", "gt_right", "gt_total", "gt_net_right_minus_left",
+               "pred_left", "pred_right", "pred_total", "pred_net_right_minus_left", "total_error", "net_flow_error"])
     write_json(out/"gallery.json", dict(settings=vars_as_json(args), grids=grids,
-        selected_videos=list(videos.values()), storyboards=storyboards))
-    write_html(out, summary, grids, videos, storyboards, ranking)
+        selected_videos=list(videos.values()), storyboards=storyboards, directional_counts=directions))
+    write_html(out, summary, grids, videos, storyboards, ranking, directions)
+
+
+def directional_counts(events):
+    """Report gross event counts and R-L separately, both overall and per species.
+
+    Derived solely from existing count events; no new counting policy is applied.
+    Empty-event videos get no rows (their zero totals remain in count_ranking.csv).
+    """
+    groups = defaultdict(Counter)
+    for e in events:
+        if e["source"] not in {"gt", "pred"} or e["direction"] not in {"l", "r"}:
+            raise ValueError(f"Invalid count event: {e}")
+        for name in (None, e["class_name"]):
+            groups[e["video_stem"], name][e["source"], e["direction"]] += 1
+    result = []
+    for (stem, name), counts in sorted(groups.items(), key=lambda pair: (pair[0][0], pair[0][1] is not None, pair[0][1] or "")):
+        row = dict(video_stem=stem, class_name="All species" if name is None else name)
+        for source in ("gt", "pred"):
+            left, right = counts[source, "l"], counts[source, "r"]
+            row.update({source+"_left": left, source+"_right": right,
+                        source+"_total": left+right, source+"_net_right_minus_left": right-left})
+        row["total_error"] = row["pred_total"]-row["gt_total"]
+        row["net_flow_error"] = row["pred_net_right_minus_left"]-row["gt_net_right_minus_left"]
+        result.append(row)
+    return result
 
 
 def vars_as_json(args):
     return {k: str(v) if isinstance(v, Path) else v for k,v in vars(args).items()}
 
 
-def write_html(out, summary, grids, videos, storyboards, ranking):
+def write_html(out, summary, grids, videos, storyboards, ranking, directions):
     esc = lambda s: html.escape(str(s), quote=True)
     link = lambda p: quote(str(p), safe="/")
     parts = ['<!doctype html><html lang="en"><meta charset="utf-8"><title>Salmon counting diagnostics</title>',
-        '<style>body{font:16px system-ui;background:#10151d;color:#e9eef6;max-width:1400px;margin:auto;padding:28px}a{color:#89c7ff}img,video{max-width:100%;height:auto}section{margin:30px 0;padding:18px;background:#1b2532;border-radius:10px}td,th{padding:8px;text-align:left;border-bottom:1px solid #475365}table{border-collapse:collapse}small{color:#b9c5d5}</style>',
+        '<style>body{font:16px system-ui;background:#10151d;color:#e9eef6;max-width:1400px;margin:auto;padding:28px}a{color:#89c7ff}img,video{max-width:100%;height:auto}section{margin:30px 0;padding:18px;background:#1b2532;border-radius:10px}td,th{padding:8px;text-align:left;border-bottom:1px solid #475365}table{border-collapse:collapse}.event-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px}.event-columns>div{min-width:0}details{margin:10px 0}summary{cursor:pointer;padding:8px;background:#263447}.table-scroll{overflow-x:auto}@media(max-width:850px){.event-columns{grid-template-columns:1fr}}small{color:#b9c5d5}</style>',
         '<h1>Salmon tracking and counting diagnostics</h1>',
         f'<p>Split: <b>{esc(summary["split"])}</b>; coverage: <b>{esc(summary["annotation_scope"])}</b>; {summary["sequences"]} sequences.</p>',
         '<p>Framewise spatial matches are diagnostic and do not reproduce TrackEval CLEAR/HOTA assignments. Error labels are candidates. Video ranking does not identify individual false count events.</p>',
         '<p>Grids sample distinct error episodes, balanced across site, category and confidence bins. Their proportions are not error prevalence. Missed GT boxes remain in the error manifest and video overlays.</p>',
         '<p>Counts use whole-segment votes and first/last eligible positions. “Events ended” is an offline endpoint timeline, not live deployment timing.</p>',
-        '<p><a href="sample_manifest.csv">Sample manifest</a> · <a href="gallery.json">Selection details</a> · <a href="render_status.csv">Rendering status</a></p>',
+        '<p><a href="sample_manifest.csv">Sample manifest</a> · <a href="gallery.json">Selection details</a> · <a href="render_status.csv">Rendering status</a> · <a href="directional_counts.csv">Directional counts</a></p>',
         '<h2>Frame-level diagnostic totals</h2><table><tr><th>Category</th><th>Boxes</th></tr>']
     for k,v in sorted(summary["counts"].items()):
         parts.append(f'<tr><td>{esc(k)}</td><td>{v}</td></tr>')
-    parts.append('</table><h2>Overcount ranking</h2><table><tr><th>Video</th><th>GT</th><th>Pred</th><th>Net error</th><th>Species/direction excess</th></tr>')
+    parts.append('</table><h2>Overcount ranking</h2><table><tr><th>Video</th><th>GT</th><th>Pred</th><th>Total-count error</th><th>Species/direction excess</th></tr>')
     for r in ranking:
         parts.append('<tr>'+''.join(f'<td>{esc(r[k])}</td>' for k in ("video_stem","gt_count","pred_count","signed_error","group_excess"))+'</tr>')
     parts.append('</table><h2>Annotated overcount videos</h2>')
     if not videos:
         parts.append('<p>No positive count errors selected; no annotated videos generated.</p>')
     for stem,r in videos.items():
-        parts.append(f'<section><h3>{esc(stem)}</h3><p>Selected by {esc(", ".join(r["reasons"]))}. Net error {esc(r["signed_error"])}; group excess {esc(r["group_excess"])}.</p><video controls preload="metadata" src="{link(r["video_path"])}"></video>')
-        for e in storyboards:
-            if e["video_stem"] == stem:
-                parts.append(f'<details><summary>Count candidate: ID {esc(e["track_id"])} segment {esc(e["segment"])} — {esc(e["class_name"])} {esc(e["direction"])}</summary><a href="{link(e["image_path"])}"><img loading="lazy" src="{link(e["image_path"])}"></a></details>')
+        parts.append(f'<section><h3>{esc(stem)}</h3><p>Selected by {esc(", ".join(r["reasons"]))}. Total-count error {esc(r["signed_error"])}; group excess {esc(r["group_excess"])}.</p><video controls preload="metadata" src="{link(r["video_path"])}"></video>')
+        parts.append('<p>Total count = R + L; net flow = R − L. These are counts from the existing endpoint-based rule, not a tally of every physical crossing.</p>')
+        parts.append('<div class="table-scroll"><table><tr><th>Species</th><th>GT L</th><th>GT R</th><th>GT total</th><th>GT R−L</th><th>Pred L</th><th>Pred R</th><th>Pred total</th><th>Pred R−L</th><th>Δ total</th><th>Δ R−L</th></tr>')
+        for d in directions:
+            if d["video_stem"] == stem:
+                parts.append('<tr>'+''.join(f'<td>{esc(d[k])}</td>' for k in
+                    ("class_name", "gt_left", "gt_right", "gt_total", "gt_net_right_minus_left",
+                     "pred_left", "pred_right", "pred_total", "pred_net_right_minus_left", "total_error", "net_flow_error"))+'</tr>')
+        parts.append('</table></div><p>GT and prediction IDs are independent; columns are not matched event pairs. White outlines identify the selected event track.</p><div class="event-columns">')
+        for source, heading in (("gt", "Ground-truth count events"), ("pred", "Predicted count-event candidates")):
+            items = [e for e in storyboards if e["video_stem"] == stem and e["source"] == source]
+            total = int(r[source+"_storyboards_total"])
+            parts.append(f'<div><h4>{heading}</h4><p>Showing {len(items)} of {total} events.</p>')
+            if not total:
+                parts.append('<p>No count events under the current endpoint rule. A track that crosses and returns to its starting side can therefore be absent here.</p>')
+            elif len(items) < total:
+                parts.append('<p>Limited by max_events_per_video (applied separately to each source).</p>')
+            for e in items:
+                direction = "right" if e["direction"] == "r" else "left"
+                parts.append(f'<details><summary>{source.upper()} ID {esc(e["track_id"])} · segment {esc(e["segment"])} · {esc(e["class_name"])} {direction} · frames {esc(e["start_frame"])}–{esc(e["end_frame"])}</summary><a href="{link(e["image_path"])}"><img loading="lazy" alt="{source.upper()} count event storyboard" src="{link(e["image_path"])}"></a></details>')
+            parts.append('</div>')
+        parts.append('</div>')
         parts.append('</section>')
     parts.append('<h2>Error grids</h2>')
     if not grids:
@@ -464,7 +524,8 @@ def main(argv=None):
     p.add_argument("--crop-padding", type=float, default=.3)
     p.add_argument("--top-total-videos", type=int, default=3)
     p.add_argument("--top-group-videos", type=int, default=3)
-    p.add_argument("--max-events-per-video", type=int, default=12)
+    p.add_argument("--max-events-per-video", type=int, default=12,
+                   help="Maximum storyboards per video PER SOURCE (GT and prediction independently)")
     p.add_argument("--video-max-width", type=int, default=1280)
     p.add_argument("--trail-frames", type=int, default=30)
     args = p.parse_args(argv)

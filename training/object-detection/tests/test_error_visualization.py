@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from object_detection.tracking_eval.error_analysis import (
     analyze, atomic_directory, bbox, classify_frame, iou_matrix, main as analyze_main)
 from object_detection.tracking_eval.error_gallery import (
-    event_frames, sample_errors, select_videos, main as render_main)
+    event_frames, sample_errors, select_videos, directional_counts, main as render_main)
 from object_detection.tracking_eval.count_metrics import CountSettings, count_track_events
 from object_detection.tracking_eval.eval_common import write_csv
 
@@ -159,7 +159,22 @@ def test_end_to_end(tmp_path):
     render_main(common+['--analysis-dir',str(analysis),'--output-dir',str(gallery),'--video-max-width','960'])
     manifest=json.loads((gallery/'gallery.json').read_text())
     assert len(manifest['selected_videos'])==2
-    assert len(manifest['storyboards'])==4
+    assert len(manifest['storyboards'])==5
+    assert Counter(e['source'] for e in manifest['storyboards']) == {'gt':1, 'pred':4}
+    gt_story = next(e for e in manifest['storyboards'] if e['source']=='gt')
+    assert gt_story['track_id']=='1'
+    assert gt_story['frames'][0]==0 and gt_story['frames'][-1]==11
+    from PIL import Image
+    with Image.open(gallery/f"event_frames/{gt_story['key']}_0.jpg") as im:
+        assert min(im.getpixel((242,238))) > 200  # thick white GT highlight
+    page=(gallery/'index.html').read_text()
+    assert 'Ground-truth count events' in page
+    assert 'Predicted count-event candidates' in page
+    assert 'GT ID 1' in page
+    assert 'Showing 0 of 0 events.' in page  # genuine negative sequence
+    fish_total=next(r for r in manifest['directional_counts'] if r['video_stem']=='fish' and r['class_name']=='All species')
+    assert fish_total['gt_right']==1 and fish_total['pred_right']==3
+    assert (gallery/'directional_counts.csv').is_file()
     assert (gallery/'index.html').is_file()
     for v in manifest['selected_videos']:
         probe=json.loads(subprocess.check_output(['ffprobe','-v','error','-show_streams','-of','json',str(gallery/v['video_path'])]))
@@ -213,3 +228,34 @@ def test_no_prediction_errors_produces_valid_empty_gallery(tmp_path):
     render_main(common+['--analysis-dir',str(analysis),'--output-dir',str(gallery)])
     assert 'No predicted error candidates' in (gallery/'index.html').read_text()
     assert json.loads((gallery/'gallery.json').read_text())['selected_videos']==[]
+
+
+def test_directional_totals_distinguish_gross_and_net():
+    events=[dict(video_stem='turn',source=s,class_name='Sockeye',direction=d)
+            for s,d,n in [('gt','r',1),('gt','l',1),('pred','r',4),('pred','l',3)]
+            for _ in range(n)]
+    total=next(r for r in directional_counts(events) if r['class_name']=='All species')
+    assert total['gt_total']==2 and total['pred_total']==7
+    assert total['total_error']==5 and total['net_flow_error']==1
+    assert directional_counts([])==[]
+
+
+def test_gt_rotated_crossing_uses_gt_center():
+    rows=[row(x=x,f=i,w=20,h=10) for i,x in enumerate([20,35,45,55,65])]
+    for r in rows:r['rotation_deg']=90
+    event=dict(track_id=1,start_frame=0,end_frame=4,direction='r')
+    assert event_frames(event,rows,100,100,CountSettings(),ground_truth=True)==[0,2,3,4]
+    assert event_frames(event,rows,100,100,CountSettings(),ground_truth=False)==[0,1,2,4]
+
+
+def test_storyboard_caps_independent_per_source(tmp_path):
+    common=synthetic_dataset(tmp_path)
+    analysis=tmp_path/'analysis';gallery=tmp_path/'gallery'
+    analyze_main(common+['--count-events',str(tmp_path/'events.csv'),'--count-summary',str(tmp_path/'counts.json'),'--output-dir',str(analysis)])
+    render_main(common+['--analysis-dir',str(analysis),'--output-dir',str(gallery),'--max-events-per-video','1'])
+    result=json.loads((gallery/'gallery.json').read_text())
+    fish=next(v for v in result['selected_videos'] if v['video_stem']=='fish')
+    assert fish['gt_storyboards_shown']==1 and fish['gt_storyboards_total']==1
+    assert fish['pred_storyboards_shown']==1 and fish['pred_storyboards_total']==3
+    assert Counter(e['source'] for e in result['storyboards'] if e['video_stem']=='fish')=={'gt':1,'pred':1}
+    assert 'Showing 1 of 3 events.' in (gallery/'index.html').read_text()
