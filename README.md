@@ -6,6 +6,10 @@ edge devices for edge-based processing of videos. Two major categories include
 [video-based](#video-based) enumeration and [sonar-based](#sonar-based)
 enumeration.
 
+This repo has been archived for the purposes of keeping the base code available for research
+and open-source obligations. Further updates will be closed source going forward.
+Please check out our new organization [Salmon Vision](https://github.com/Salmon-Vision).
+
 ## License
 
 The code is currently under the [MIT License](LICENSE) but could be subject to change in the future.
